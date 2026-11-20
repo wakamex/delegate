@@ -267,6 +267,35 @@ class CliTests(unittest.TestCase):
         folded = cli.Ledger(self.directory / "ledger.jsonl").read().tasks[task]
         self.assertEqual(folded.started["units"], [task, f"{task}-r1"])
 
+    def test_each_kind_runs_its_executor_in_its_own_directory(self):
+        # As concord: search tasks run in the harvest instance they reserved, diagnosis in the project's checkout.
+        config = self.directory / "delegate.toml"
+        text = config.read_text().replace('checkout = ["a", "b"]', 'checkout = ["a", "b"]\nharvest = ["swe2", "sol"]')
+        text = text.replace(
+            'measure = "pass-fail"\nclasses = ["bounded", "hard"]',
+            'measure = "pass-fail"\nclasses = ["bounded", "hard"]\nresources = ["harvest"]\n'
+            'workdir = "/code/harvest-{harvest}"',
+        )
+        text = text.replace(
+            'classes = ["bounded"]\ninvestigation = true',
+            'classes = ["bounded"]\ninvestigation = true\nworkdir = "/code/concord"',
+        )
+        config.write_text(text)
+        launched = []
+        prompt = self.directory / "prompt.txt"
+        prompt.write_text("do it")
+        with mock.patch.dict(cli.ENV, {"launch": lambda *a: launched.append(a)}):
+            for kind, expected in (("tool", "/code/harvest-swe2"), ("probe", "/code/concord")):
+                _, task = self.run_cli("select", kind, "bounded", "--assign", "cheap", "--why", "x")
+                code, started = self.run_cli("run", task["task"], "--prompt-file", str(prompt))
+                aop = launched[-1][1]
+                self.assertEqual((code, aop[aop.index("--workdir") + 1], started["workdir"]), (0, expected, expected))
+            # No directory is guessed for a kind that names none.
+            _, task = self.run_cli("select", "port", "bounded", "--assign", "cheap", "--why", "x")
+            self.assertIn("no workdir", self.run_cli("run", task["task"], "--prompt-file", str(prompt))[1]["error"])
+        config.write_text(text.replace("{harvest}", "{harvset}"))
+        self.assertIn("not a resource", self.run_cli("scorecard")[1]["error"])
+
     def test_amend_from_aop_finds_runs_a_close_left_out_in_the_unit_logs(self):
         jobs = self.directory / "agent-jobs"
         jobs.mkdir()

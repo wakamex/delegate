@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from delegate import policy
-from delegate.config import LEAD, REMOVED, ConfigError, find_config, load, load_host
+from delegate.config import LEAD, REMOVED, ConfigError, find_config, load, load_host, template_names
 from delegate.ledger import REAPED, Ledger, LedgerError, parse_time
 from delegate.policy import Env, SelectError
 
@@ -480,10 +480,16 @@ def checkout_runs(config, task, until=None) -> list[str]:
     while the task held it. The reservation gave the task that directory alone, so they are its runs, including
     one killed before its log named it, whose result aop rebuilt from its events."""
     launch = config.launch
-    if not launch.workdir or "{" not in launch.workdir or task.actor == LEAD:
+    template = config.kinds[task.kind].workdir if task.kind in config.kinds else None
+    template = template or launch.workdir
+    reserved = set(task.open.get("resources") or {})
+    # Only a directory named by a reserved resource was the task's alone.
+    if not template or task.actor == LEAD or not (template_names(template, "workdir") & reserved):
         return []
     try:
-        workdir = launch.workdir.format(task=task.id, **(task.open.get("resources") or {}))
+        workdir = (task.started or {}).get("workdir") or template.format(
+            task=task.id, **(task.open.get("resources") or {})
+        )
     except (KeyError, IndexError, ValueError):
         return []
     runs_dir = config.root / launch.directory / ".aop" / "runs"
@@ -539,17 +545,20 @@ def cmd_run(config, session, args, moment):
     aop = ["aop", "run", "--agent", executor.agent, "--model", executor.model, "--profile", launch.profile]
     if executor.effort:
         aop += ["--effort", executor.effort]
-    if launch.workdir:
-        try:
-            workdir = launch.workdir.format(task=task.id, **(task.open.get("resources") or {}))
-        except KeyError as exc:
-            raise UsageError(f"launch.workdir names {exc}, which {task.id} did not reserve") from exc
-        aop += ["--workdir", workdir]
+    # No directory is guessed: an executor started in the wrong one, such as the lead's own checkout, can clobber it.
+    template = kind.workdir or launch.workdir
+    if not template:
+        raise UsageError(f"kind {kind.name} has no workdir; set kinds.{kind.name}.workdir or launch.workdir")
+    try:
+        workdir = template.format(task=task.id, **(task.open.get("resources") or {}))
+    except KeyError as exc:
+        raise UsageError(f"the workdir names {exc}, which {task.id} did not reserve") from exc
+    aop += ["--workdir", workdir]
     if "no-web" in kind.capabilities:
         aop.append("--no-web")
     aop += ["--timeout", str(int(launch.timeout_minutes * 60)), "--prompt-file", str(Path(args.prompt_file).resolve())]
     event = _launch(config, task, task.id, aop)
-    return session.append({**event, "at": moment.isoformat()})
+    return session.append({**event, "at": moment.isoformat(), "workdir": workdir})
 
 
 def cmd_continue(config, session, args, moment):

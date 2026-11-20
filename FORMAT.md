@@ -57,7 +57,7 @@ live-client = 2                          # or a count of interchangeable slots
 remote-host = 1
 
 [launch]                                 # how delegate run starts an executor's aop run
-workdir = "/code/{checkout}"             # aop's --workdir, from the task's reserved resources
+workdir = "/code/{checkout}"             # aop's --workdir, from the task's reserved resources, for kinds without their own
 directory = "tmp/team"                   # where aop runs, relative to this file (default ".")
 profile = "host"                         # aop's --profile (default "host")
 timeout_minutes = 210                    # aop's --timeout; the agent-job unit gets 30 minutes more
@@ -70,9 +70,12 @@ classes = ["bounded", "first-reading", "redesign"]  # optional; a kind without t
 capabilities = []                        # every actor here must have these
 resources = ["checkout", "live-client"]  # what a task of this kind reserves by default; "host-memory-gb=16" reserves an amount, "live-client=2" two slots
 investigation = false                    # true for a kind of bounded investigations
+workdir = "/code/sim-{checkout}"         # optional: this kind's executor directory, overriding [launch] workdir
 ```
 
 A project whose lead runs on another model than the roster's `[lead]` declares it in its own `[lead]` table, with the roster's actor keys; its lead tasks then record that identity, and other projects keep the roster's lead. Lead tasks opened before it keep the identity they recorded.
+
+An executor runs in its kind's `workdir`, else `[launch] workdir`: a template formatted with the task's reservation (`{checkout}` is the checkout instance it holds) or a plain path. A template may name only declared resources, and `delegate run` refuses a task whose kind has no workdir, or whose reservation lacks a resource its template names, rather than guess a directory. The resolved directory is recorded on the `started` event.
 
 `check` and `measure` are required for every kind, and every table rejects keys it does not define, so a misspelt key is an error rather than a silent default. A kind may reserve the host's shared resources too; a project may not declare one under the same name. Keys a config may carry from an earlier version are rejected with a message saying where each went: `[executors]`, `[pools]`, `[candidates]` and `[lead] pool` moved to the host roster; `[kinds.NAME] state` and `class_state` are gone because the lead competes in every draw; `wait_deadline_minutes` is gone because a task waits only for capacity; and `need`, `dollars_per_point`, `need_short`, `[lead] grain` and `[kinds.NAME] references` are gone.
 

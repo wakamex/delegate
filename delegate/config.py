@@ -8,6 +8,7 @@ its lead's session. Nothing in a project names a model, a provider, an account o
 
 import os
 import re
+import string
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,6 +63,7 @@ class Kind:
     capabilities: list[str] = field(default_factory=list)
     resources: list[str] = field(default_factory=list)
     investigation: bool = False
+    workdir: str | None = None  # the executor's directory, a template like [launch] workdir; overrides it
 
 
 @dataclass
@@ -259,7 +261,15 @@ def load_host(path: Path | None = None) -> Host:
     return Host(path, actors, lead, pool_runs, resources, projects)
 
 
-KIND_KEYS = {"check", "measure", "classes", "capabilities", "resources", "investigation"}
+KIND_KEYS = {"check", "measure", "classes", "capabilities", "resources", "investigation", "workdir"}
+
+
+def template_names(template: str, where: str) -> set[str]:
+    """The fields a workdir template formats, such as {checkout}."""
+    try:
+        return {name for _, name, _, _ in string.Formatter().parse(template) if name}
+    except ValueError as exc:
+        raise ConfigError(f"{where} is not a template: {exc}") from exc
 
 
 def load(path: Path, host: Host | None = None) -> Config:
@@ -307,12 +317,25 @@ def load(path: Path, host: Host | None = None) -> Config:
             _strings(value.get("capabilities", []), f"{where}.capabilities"),
             reserved,
             bool(value.get("investigation", False)),
+            value.get("workdir"),
         )
+        if kinds[name].workdir is not None and (not isinstance(kinds[name].workdir, str) or not kinds[name].workdir):
+            raise ConfigError(f"{where}.workdir must be text")
     launch = data.get("launch", {})
     _known(launch, {"workdir", "directory", "profile", "timeout_minutes", "memory"}, "launch")
     for key in ("workdir", "directory", "profile", "memory"):
         if key in launch and (not isinstance(launch[key], str) or not launch[key]):
             raise ConfigError(f"launch.{key} must be text")
+    # A workdir may name only declared resources, so a misspelt one fails here rather than when an executor starts;
+    # whether the task reserved it is checked then.
+    templates = [("launch.workdir", launch.get("workdir"))] + [
+        (f"kinds.{k.name}.workdir", k.workdir) for k in kinds.values()
+    ]
+    for where, template in templates:
+        if template:
+            unknown = template_names(template, where) - {"task"} - set(resources) - set(host.resources)
+            if unknown:
+                raise ConfigError(f"{where} names {', '.join(sorted(unknown))}, which is not a resource")
     return Config(
         path=path,
         project=data["project"],
