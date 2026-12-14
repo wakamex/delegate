@@ -75,6 +75,9 @@ class Launch:
     profile: str = "host"
     timeout_minutes: float = 210
     memory: str = "12G"
+    # When set, such as "local/main", each run's workdir must be a clean git checkout, which delegate puts on a new
+    # branch task/<task id> from this base. Unset, delegate leaves the directory as it finds it.
+    base: str | None = None
 
 
 @dataclass
@@ -322,8 +325,8 @@ def load(path: Path, host: Host | None = None) -> Config:
         if kinds[name].workdir is not None and (not isinstance(kinds[name].workdir, str) or not kinds[name].workdir):
             raise ConfigError(f"{where}.workdir must be text")
     launch = data.get("launch", {})
-    _known(launch, {"workdir", "directory", "profile", "timeout_minutes", "memory"}, "launch")
-    for key in ("workdir", "directory", "profile", "memory"):
+    _known(launch, {"workdir", "directory", "profile", "timeout_minutes", "memory", "base"}, "launch")
+    for key in ("workdir", "directory", "profile", "memory", "base"):
         if key in launch and (not isinstance(launch[key], str) or not launch[key]):
             raise ConfigError(f"launch.{key} must be text")
     # A workdir may name only declared resources, so a misspelt one fails here rather than when an executor starts;
@@ -350,6 +353,7 @@ def load(path: Path, host: Host | None = None) -> Config:
             profile=launch.get("profile", "host"),
             timeout_minutes=_number(launch.get("timeout_minutes", 210), "launch.timeout_minutes", 1),
             memory=launch.get("memory", "12G"),
+            base=launch.get("base"),
         ),
         host=host,
         own_lead=own_lead,

@@ -373,6 +373,8 @@ ENV = {
     "session_activity": session_activity,
     "unit_runs": unit_runs,
     "checkout_runs": lambda *args: checkout_runs(*args),  # defined below
+    "unit_active": lambda unit: unit_active(unit),
+    "prepare_checkout": lambda *args: prepare_checkout(*args),
     "launch": launch_job,
     "claude_home": claude_home,
 }
@@ -399,7 +401,60 @@ def reap(config, session, moment: datetime) -> list[dict]:
                     }
                 )
             )
+        elif _job_ended(config, task):
+            written.append(
+                session.append({"event": "release", "at": moment.isoformat(), "task": task.id, "reason": "job ended"})
+            )
     return written
+
+
+def _job_ended(config, task) -> bool:
+    """Whether TASK is a read-only investigation whose agent-job units have all ended, so it no longer needs its
+    reservations while the lead reviews it. A writer keeps its checkout until its close, so continue resumes it in
+    the directory its work is in."""
+    kind = config.kinds.get(task.kind)
+    units = (task.started or {}).get("units") or []
+    if not task.holding or not kind or not kind.investigation or not units or not task.open.get("resources"):
+        return False
+    # Only units delegate can see as agent-jobs: a name with no agent-job log may be a run started some other way.
+    if not all((AGENT_JOBS / f"{unit}.log").exists() for unit in units):
+        return False
+    return not any(ENV["unit_active"](unit) for unit in units)
+
+
+def unit_active(unit: str) -> bool:
+    """Whether agent-job UNIT is still running."""
+    try:
+        state = subprocess.run(
+            ["systemctl", "--user", "is-active", f"job-{unit}"], capture_output=True, text=True, timeout=10
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return True  # unknown: keep the reservation
+    return state in ("active", "activating", "reloading", "deactivating")
+
+
+def prepare_checkout(workdir: str, base: str, branch: str) -> dict:
+    """Put WORKDIR, a clean git checkout, on a new BRANCH from BASE, fetched first, so the executor's commits and
+    pushes land on the task's own branch. A dirty tree is refused rather than handed to the next task."""
+
+    def git(*args):
+        return subprocess.run(["git", "-C", workdir, *args], capture_output=True, text=True, timeout=300)
+
+    if git("rev-parse", "--is-inside-work-tree").stdout.strip() != "true":
+        raise UsageError(f"{workdir} is not a git checkout, so it cannot be put on {branch}")
+    dirty = git("status", "--porcelain").stdout.splitlines()
+    if dirty:
+        listed = "; ".join(line.strip() for line in dirty[:10]) + ("; ..." if len(dirty) > 10 else "")
+        raise UsageError(f"{workdir} has uncommitted changes from earlier work ({listed}); commit, stash or clean them")
+    remote = base.split("/", 1)[0]
+    if "/" in base and remote in git("remote").stdout.split():
+        fetched = git("fetch", "--quiet", remote)
+        if fetched.returncode:
+            raise UsageError(f"git fetch {remote} in {workdir} failed: {fetched.stderr.strip()}")
+    switched = git("switch", "--quiet", "--no-track", "-c", branch, base)
+    if switched.returncode:
+        raise UsageError(f"cannot put {workdir} on a new {branch} from {base}: {switched.stderr.strip()}")
+    return {"branch": branch, "base": base, "commit": git("rev-parse", "HEAD").stdout.strip()}
 
 
 def _task(session, task_id):
@@ -553,12 +608,19 @@ def cmd_run(config, session, args, moment):
         workdir = template.format(task=task.id, **(task.open.get("resources") or {}))
     except KeyError as exc:
         raise UsageError(f"the workdir names {exc}, which {task.id} did not reserve") from exc
+    if not Path(workdir).is_dir():
+        raise UsageError(f"{workdir} does not exist; create it, or remove its instance from [resources]")
+    checkout = {}
+    if launch.base:
+        if Path(workdir).resolve() == config.root.resolve():
+            raise UsageError(f"{workdir} is the project's own checkout; delegate will not switch it to a task branch")
+        checkout = ENV["prepare_checkout"](workdir, launch.base, f"task/{task.id}")
     aop += ["--workdir", workdir]
     if "no-web" in kind.capabilities:
         aop.append("--no-web")
     aop += ["--timeout", str(int(launch.timeout_minutes * 60)), "--prompt-file", str(Path(args.prompt_file).resolve())]
     event = _launch(config, task, task.id, aop)
-    return session.append({**event, "at": moment.isoformat(), "workdir": workdir})
+    return session.append({**event, "at": moment.isoformat(), "workdir": workdir, **checkout})
 
 
 def cmd_continue(config, session, args, moment):
@@ -566,6 +628,18 @@ def cmd_continue(config, session, args, moment):
     task = _task(session, args.task)
     if task.close:
         raise UsageError(f"{task.id} is already closed")
+    if task.released:
+        # Its job ended and it gave up its reservation; another task may hold that instance now.
+        mine = task.open.get("resources") or {}
+        for other in session.state.tasks.values():
+            theirs = other.open.get("resources") or {}
+            taken = [
+                f"{name} {value}"
+                for name, value in mine.items()
+                if isinstance(value, str) and theirs.get(name) == value
+            ]
+            if other.holding and other.id != task.id and taken:
+                raise UsageError(f"{task.id} released {', '.join(taken)}, which {other.id} holds now")
     runs = task_runs(task, config=config)
     if not runs:
         raise UsageError(f"{task.id} has no aop run to continue; one killed before aop wrote its result cannot be")
@@ -599,41 +673,41 @@ def _evidence(values):
     return out
 
 
-def _score(kind, args, required):
+# A close records what the lead has to hand. Each of these fields is optional: a task without a score or a yield
+# leaves the value heads without that row, and the outcome, which every head needs, is always required.
+
+
+def _score(kind, args):
     if kind.measure != "lead-score":
         if args.score is not None:
             raise UsageError(f"kind {kind.name} does not use a lead score")
         return None
     if args.score is None:
-        if required:
-            raise UsageError(f"kind {kind.name} needs --score and --score-reason for a successful task")
         return None
-    if not 0 <= args.score <= 100 or not args.score_reason:
-        raise UsageError("--score is from 0 to 100 and needs --score-reason")
+    if not 0 <= args.score <= 100:
+        raise UsageError("--score is from 0 to 100")
     return {"value": args.score, "reason": args.score_reason}
 
 
-def _yield(kind, args, required):
+def _yield(kind, args):
     if kind.measure != "yield":
         if args.yield_ is not None:
             raise UsageError(f"kind {kind.name} does not count yield")
         return None
-    if args.yield_ is None and required:
-        raise UsageError(f"kind {kind.name} needs --yield, counted by its reference check, for a successful task")
     if args.yield_ is not None and args.yield_ < 0:
         raise UsageError("--yield must not be negative")
     return args.yield_
 
 
 def _correction(args, outcome, default_caught=None):
+    """What caught a failure and what was wrong, in the lead's words; a defect of "integrity" is the one the model
+    prices separately."""
     if outcome != "corrected":
         if args.caught_by or args.defect:
             raise UsageError("--caught-by and --defect are for corrected outcomes")
         return {}
-    caught = args.caught_by or default_caught
-    if not caught or not args.defect:
-        raise UsageError("a correction needs --caught-by and --defect")
-    return {"caught_by": caught, "defect": args.defect}
+    found = {"caught_by": args.caught_by or default_caught, "defect": args.defect}
+    return {key: value for key, value in found.items() if value}
 
 
 def cmd_close(config, session, args, moment):
@@ -649,7 +723,6 @@ def cmd_close(config, session, args, moment):
         raise UsageError("a deferred kind closes as awaiting; held comes from its verdict")
     if kind.check != "deferred" and outcome == "awaiting":
         raise UsageError("only a deferred kind closes as awaiting")
-    success = outcome in ("held", "steered")
     event = {
         "event": "close",
         "at": moment.isoformat(),
@@ -657,14 +730,11 @@ def cmd_close(config, session, args, moment):
         "outcome": outcome,
         **_correction(args, outcome),
     }
-    score, yielded = _score(kind, args, success), _yield(kind, args, success)
+    score, yielded = _score(kind, args), _yield(kind, args)
     if score:
         event["score"] = score
     if yielded is not None:
         event["yield"] = yielded
-    if kind.investigation and success:
-        if not args.evidence or args.falsifier_checked is None:
-            raise UsageError("an investigation needs --evidence and --falsifier-checked")
     runs = task_runs(task, args.aop_run, moment, config)
     actor_cost, run_minutes = args.actor_cost, args.run_minutes
     if task.actor != LEAD and runs and actor_cost is None:
@@ -704,7 +774,7 @@ def cmd_close(config, session, args, moment):
             "report": args.report,
         }
     )
-    if kind.investigation:
+    if args.falsifier_checked is not None:
         event["falsifier_checked"] = args.falsifier_checked == "true"
     if ended:
         event.update(ended=ended.isoformat(), replaces="reap")
@@ -720,7 +790,6 @@ def cmd_verdict(config, session, args, moment):
         raise UsageError(f"{task.id} is not a deferred task awaiting its verdict")
     if task.verdict:
         raise UsageError(f"{task.id} already has its verdict; use overturn")
-    success = args.outcome == "held"
     event = {
         "event": "verdict",
         "at": moment.isoformat(),
@@ -732,7 +801,7 @@ def cmd_verdict(config, session, args, moment):
     }
     if not event["evidence"]:
         raise UsageError("a verdict needs --evidence naming the run of the check that decided it")
-    score, yielded = _score(kind, args, success), _yield(kind, args, success)
+    score, yielded = _score(kind, args), _yield(kind, args)
     if score:
         event["score"] = score
     if yielded is not None:
@@ -782,7 +851,7 @@ def cmd_amend(config, session, args, moment):
     new = {path: value for path, value in new.items() if value is not None}
     if args.score is not None or args.score_reason is not None:
         # A score is given before the lead reads the cost; a rescore corrects a slip and shows on the scorecard.
-        if not (task.close.get("score") or {}).get("reason"):
+        if (task.close.get("score") or {}).get("value") is None:
             raise UsageError(f"{task.id} has no lead score to correct")
         if args.score is not None and not 0 <= args.score <= 100:
             raise UsageError("--score is from 0 to 100")
@@ -947,8 +1016,10 @@ def parser() -> argparse.ArgumentParser:
     def judged(s, outcomes):
         s.add_argument("task")
         s.add_argument("--outcome", required=True, choices=outcomes)
-        s.add_argument("--caught-by", choices=("gate", "review", "deferred-check"))
-        s.add_argument("--defect", choices=("integrity", "scope", "failed-gate", "unfinished"))
+        s.add_argument("--caught-by", help="what caught a failure, such as gate, review, deferred-check or preland")
+        s.add_argument(
+            "--defect", help="what was wrong, such as scope, failed-gate or unfinished; integrity is priced apart"
+        )
         s.add_argument("--score", type=float)
         s.add_argument("--score-reason")
         s.add_argument("--yield", dest="yield_", type=float)

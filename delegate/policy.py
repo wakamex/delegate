@@ -513,8 +513,6 @@ def select(
     if assign:
         if assign != LEAD and assign not in host.actors:
             raise SelectError(f"unknown actor {assign!r}")
-        if not why:
-            raise SelectError("an assignment needs --why, the user's or lead's reason")
         if cause is not None and cause not in CAUSES:
             raise SelectError(f"--cause is one of {', '.join(CAUSES)}")
         if suspended(world, assign, kind_name):

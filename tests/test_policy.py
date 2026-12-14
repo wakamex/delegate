@@ -180,8 +180,9 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual((answer["actor"], events[0]["reason"], events[0]["cause"]), ("dear", "assigned", "capability"))
         _, events = choose(self.config, assign="cheap", why="user: wants it")
         self.assertEqual(events[0]["cause"], "user")
-        with self.assertRaises(SelectError):
-            choose(self.config, assign="cheap")
+        # The flag alone is enough: an assignment needs no reason, and its cause defaults to the user's.
+        answer, events = choose(self.config, assign="cheap")
+        self.assertEqual((answer["actor"], events[0]["cause"]), ("cheap", "user"))
         with self.assertRaises(SelectError):
             choose(self.config, assign="nobody", why="x")
 

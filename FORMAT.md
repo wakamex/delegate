@@ -62,6 +62,7 @@ directory = "tmp/team"                   # where aop runs, relative to this file
 profile = "host"                         # aop's --profile (default "host")
 timeout_minutes = 210                    # aop's --timeout; the agent-job unit gets 30 minutes more
 memory = "12G"                           # the agent-job unit's memory cap
+base = "local/main"                      # optional: run puts each clean checkout on a new branch task/<task id> from this
 
 [kinds.port]
 check = "reviewed"                       # "gated", "reviewed" or "deferred"
@@ -110,31 +111,33 @@ A task's record is its events folded in order: later fields replace earlier ones
 | `refused` | the actors whose pool had no room, with the check's answer |
 | `account` | for an executor whose pool has several accounts, such as Claude's: the account the pool check chose for the run to land on, by the name usage-burn gives it (`account_name`), which the launcher applies; the answer carries it too |
 | `pool_override` | `true` when `--ignore-pool` opened an assignment its pool check was skipped for |
-| `why`, `cause` | for `assigned`: who chose the actor and why, in the lead's words, and the cause: `difficulty`, `quota`, `capability` or `user` |
+| `why`, `cause` | for `assigned`: who chose the actor and why, in the lead's words, if given, and the cause: `difficulty`, `quota`, `capability` or `user` (the default) |
 | `retry_of` | the task this one retries, if any |
 | `resources` | what is reserved: `{NAME: INSTANCE}` for a resource with named instances, `{NAME: SLOTS}` for a counted one, 1 unless more were asked for, such as all of a live client a relaunch would end every job on, `{NAME: AMOUNT}` for one with a capacity in units. A task is admitted only while every reserved amount fits under its capacity, which is how a project keeps two 16 GB jobs off a 31 GB host at once; a host resource counts every project's tasks |
 | `token_cap` | the brief's cap |
 
-`started`: what runs the task: `aop_run` (its id) and `units` (agent-job unit names). An aop run inside an agent-job unit records both, since the lead's turns are triggered by messages naming the unit.
+`started`: what runs the task: `aop_run` (its id) and `units` (agent-job unit names). An aop run inside an agent-job unit records both, since the lead's turns are triggered by messages naming the unit. `delegate run` also records the `workdir`, and with `[launch] base` the `branch`, `base` and starting `commit`.
+
+`release`: a task of an investigation kind gives up its reservations once every agent-job unit it started has ended, written by `reap` (which every command runs first) with `reason`. The lead closes it later as usual. A `continue` takes its reservations again, and is refused while another task holds a named instance it had. A writer keeps its reservations until its close, so `continue` resumes it in the directory its work is in.
 
 `close`, once the result has landed or been discarded:
 
 | Field | Meaning |
 |---|---|
 | `outcome` | `held`, `steered`, `corrected`, `aborted`, or `awaiting` in a deferred kind |
-| `caught_by` | for corrected: `gate`, `review` or `deferred-check` |
-| `defect` | for corrected: `integrity`, `scope`, `failed-gate` or `unfinished` |
+| `caught_by` | for corrected, optional: what caught it, such as `gate`, `review`, `deferred-check` or `preland` |
+| `defect` | for corrected, optional: what was wrong, such as `scope`, `failed-gate` or `unfinished`; `integrity`, a fabricated or misreported result, is the one the model prices separately |
 | `brief_error` | the decision the brief left out, if the lead's |
 | `resumes` | resumes in the session |
 | `cost` | `{"actor": .., "lead": .., "brief": ..}` in API-equivalent dollars, `brief` being the part of the lead cost spent before the task started; `null` where unknown. For the lead's own task, its turns are the actor cost |
-| `score` | lead-score kinds: `{"value": 0..100, "reason": ".."}`, given before the lead reads the cost |
-| `yield` | yield kinds: the count from the reference check |
+| `score` | lead-score kinds, optional: `{"value": 0..100, "reason": ..}`, given before the lead reads the cost; a task without one is left out of the value model |
+| `yield` | yield kinds, optional: the count from the reference check |
 | `minutes` | `{"run": .., "held": {RESOURCE: ..}}` |
 | `aop_runs` | every aop run id of the task |
 | `commits` | the commits the task landed, which the overturn rule needs to find the root task |
 | `claims` | optional claim ids the task touched, such as a reverse-engineering project's claim ids, by which an overturn is traced back |
-| `evidence` | optional: the primary artifacts the result rests on, a list of `{"path": .., "sha256": ..}` or free references. Required for investigations |
-| `falsifier_checked` | investigations: whether the falsifier named in the brief was checked, `true` or `false` |
+| `evidence` | optional: the primary artifacts the result rests on, a list of `{"path": .., "sha256": ..}` or free references |
+| `falsifier_checked` | optional, for investigations: whether the falsifier named in the brief was checked, `true` or `false` |
 | `report` | the path to the executor's report, so the score and judgement can be traced |
 
 `verdict`, deferred kinds: `outcome` (`held` or `corrected`), `score` or `yield`, `evidence`, the run of the authoritative check that decided it (such as a block height and a fixture hash), and `unresolved`, the branches left out. The evidence is what lets a later reader confirm that the open's `cases` were covered.
@@ -160,8 +163,8 @@ A task's record is its events folded in order: later fields replace earlier ones
 
 | Command | Writes | Does |
 |---|---|---|
-| `delegate select KIND CLASS [--resources R[=AMOUNT],..] [--token-cap N] [--retry TASK] [--assign ACTOR --why .. [--cause C] [--ignore-pool]] [--since TIME]` | `open`, except for wait | prints `delegate`, `wait`, `lead` or `error` with the actor, task id, reserved instances (such as the checkout to pass as aop's `--workdir`) and reason, as one JSON line. A wait answer carries `since`, to pass back as `--since`. An `error` answer is a wait in which every pool check failed to answer, and exits 2. `--assign` skips the draw but checks the actor's pool, answering wait or error like the draw; `--ignore-pool` opens it anyway. The lead's pool is not checked on an assignment |
-| `delegate run TASK --prompt-file PATH` | `started` | starts the task's executor in aop as the agent-job unit named after the task: its agent, model and effort, `[launch]`'s workdir and profile, `--no-web` when the kind requires it, and the Claude home of the account the open names. The unit reports to the lead's route when it ends |
+| `delegate select KIND CLASS [--resources R[=AMOUNT],..] [--token-cap N] [--retry TASK] [--assign ACTOR [--why ..] [--cause C] [--ignore-pool]] [--since TIME]` | `open`, except for wait | prints `delegate`, `wait`, `lead` or `error` with the actor, task id, reserved instances (such as the checkout to pass as aop's `--workdir`) and reason, as one JSON line. A wait answer carries `since`, to pass back as `--since`. An `error` answer is a wait in which every pool check failed to answer, and exits 2. `--assign` skips the draw but checks the actor's pool, answering wait or error like the draw; `--ignore-pool` opens it anyway. The lead's pool is not checked on an assignment |
+| `delegate run TASK --prompt-file PATH` | `started` | starts the task's executor in aop as the agent-job unit named after the task: its agent, model and effort, `[launch]`'s workdir and profile, `--no-web` when the kind requires it, and the Claude home of the account the open names. It refuses a workdir that does not exist. With `[launch] base`, it refuses a checkout with uncommitted changes, and puts a clean one on a new branch `task/<task id>` from the base, fetched first, so the executor's commits and pushes land on the task's own branch; it never switches the project's own checkout. The unit reports to the lead's route when it ends |
 | `delegate continue TASK --prompt-file PATH` | `started` | resumes the task's latest aop run with a follow-up prompt, as unit `TASK-rN` on the same account |
 | `delegate started TASK [--aop-run ID] [--unit NAME..]` | `started` | for a run started some other way; a later started event adds its units to the task's |
 | `delegate close TASK --outcome ..` | `close`, and `epoch` on a change | fills `cost` from aop's archived results and the lead's transcript. The task's aop runs are those `started` and `--aop-run` name and those its units' agent-job logs name that started within the task's time, since aop gives a run its id only once it is going; `resumes` defaults to the units `continue` started |

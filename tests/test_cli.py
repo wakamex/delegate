@@ -233,7 +233,10 @@ class CliTests(unittest.TestCase):
         # The run id exists only once aop is going, so close reads it from the agent-job log of the unit delegate
         # started, as w3sim's lead once had to copy it by hand and 43 closes went without it.
         config = self.directory / "delegate.toml"
-        config.write_text(config.read_text() + '\n[launch]\nworkdir = "/code/{checkout}"\ndirectory = "team"\n')
+        config.write_text(
+            config.read_text() + f'\n[launch]\nworkdir = "{self.directory}/{{checkout}}"\ndirectory = "team"\n'
+        )
+        (self.directory / "a").mkdir()
         launched = []
         jobs = self.directory / "agent-jobs"
         jobs.mkdir()
@@ -251,7 +254,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(unit, task)
             self.assertEqual(aop[:2], ["aop", "run"])
             self.assertIn("--workdir", aop)
-            self.assertEqual(aop[aop.index("--workdir") + 1], "/code/a")
+            self.assertEqual(aop[aop.index("--workdir") + 1], f"{self.directory}/a")
             self.assertEqual(directory, self.directory / "team")
             self.assertIn("already started", self.run_cli("run", task, "--prompt-file", str(prompt))[1]["error"])
             self.assertIn("no aop run", self.run_cli("continue", task, "--prompt-file", str(prompt))[1]["error"])
@@ -274,18 +277,20 @@ class CliTests(unittest.TestCase):
         text = text.replace(
             'measure = "pass-fail"\nclasses = ["bounded", "hard"]',
             'measure = "pass-fail"\nclasses = ["bounded", "hard"]\nresources = ["harvest"]\n'
-            'workdir = "/code/harvest-{harvest}"',
+            f'workdir = "{self.directory}/harvest-{{harvest}}"',
         )
         text = text.replace(
             'classes = ["bounded"]\ninvestigation = true',
-            'classes = ["bounded"]\ninvestigation = true\nworkdir = "/code/concord"',
+            f'classes = ["bounded"]\ninvestigation = true\nworkdir = "{self.directory}/concord"',
         )
         config.write_text(text)
+        for name in ("harvest-swe2", "concord"):
+            (self.directory / name).mkdir()
         launched = []
         prompt = self.directory / "prompt.txt"
         prompt.write_text("do it")
         with mock.patch.dict(cli.ENV, {"launch": lambda *a: launched.append(a)}):
-            for kind, expected in (("tool", "/code/harvest-swe2"), ("probe", "/code/concord")):
+            for kind, expected in (("tool", f"{self.directory}/harvest-swe2"), ("probe", f"{self.directory}/concord")):
                 _, task = self.run_cli("select", kind, "bounded", "--assign", "cheap", "--why", "x")
                 code, started = self.run_cli("run", task["task"], "--prompt-file", str(prompt))
                 aop = launched[-1][1]
@@ -295,6 +300,68 @@ class CliTests(unittest.TestCase):
             self.assertIn("no workdir", self.run_cli("run", task["task"], "--prompt-file", str(prompt))[1]["error"])
         config.write_text(text.replace("{harvest}", "{harvset}"))
         self.assertIn("not a resource", self.run_cli("scorecard")[1]["error"])
+
+    def test_a_finished_investigation_releases_its_checkout_and_a_writer_keeps_its_own(self):
+        # As w3sim: six read-only investigations whose jobs had ended held their checkouts until closed by hand.
+        jobs = self.directory / "agent-jobs"
+        jobs.mkdir()
+        running = set()
+        prompt = self.directory / "prompt.txt"
+        prompt.write_text("look")
+        patches = {"launch": lambda *a: None, "unit_active": lambda unit: unit in running}
+        with mock.patch.dict(cli.ENV, patches), mock.patch.object(cli, "AGENT_JOBS", jobs):
+            _, probe = self.run_cli("select", "probe", "bounded", "--resources", "checkout", "--assign", "cheap")
+            _, tool = self.run_cli("select", "tool", "bounded", "--resources", "checkout", "--assign", "cheap")
+            for task in (probe, tool):
+                self.run_cli("started", task["task"], "--unit", task["task"])
+                (jobs / f"{task['task']}.log").write_text("")
+                running.add(task["task"])
+            self.assertEqual(self.run_cli("select", "tool", "bounded", "--resources", "checkout")[1]["answer"], "wait")
+            running.clear()  # both jobs end
+            code, again = self.run_cli("select", "tool", "bounded", "--resources", "checkout", "--assign", "dear")
+            self.assertEqual((code, again["resources"]), (0, probe["resources"]))
+            released = [e["task"] for e in self.events() if e["event"] == "release"]
+            self.assertEqual(released, [probe["task"]])
+            self.assertIn(
+                "holds now", self.run_cli("continue", probe["task"], "--prompt-file", str(prompt))[1]["error"]
+            )
+        self.assertEqual(self.run_cli("close", probe["task"], "--outcome", "held")[0], 0)
+
+    def test_run_puts_a_clean_checkout_on_the_task_s_own_branch(self):
+        # As w3sim: workers inherited the previous task's branch and pushed to it, and one got its uncommitted edits.
+        remote, a = self.directory / "remote.git", self.directory / "a"
+
+        def git(*args, cwd=None):
+            subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+        git("init", "--quiet", "--bare", "--initial-branch=main", str(remote))
+        git("clone", "--quiet", "--origin", "local", str(remote), str(a))
+        for key, value in (("user.email", "t@example.com"), ("user.name", "t")):
+            git("config", key, value, cwd=a)
+        (a / "lib.rs").write_text("fn main() {}\n")
+        git("add", "lib.rs", cwd=a)
+        git("commit", "--quiet", "-m", "first", cwd=a)
+        git("push", "--quiet", "local", "main", cwd=a)
+        git("switch", "--quiet", "-c", "task/port-0329", cwd=a)  # the previous task's branch
+        config = self.directory / "delegate.toml"
+        config.write_text(
+            config.read_text() + f'\n[launch]\nworkdir = "{self.directory}/{{checkout}}"\nbase = "local/main"\n'
+        )
+        prompt = self.directory / "prompt.txt"
+        prompt.write_text("port it")
+        with mock.patch.dict(cli.ENV, {"launch": lambda *args: None}):
+            _, task = self.run_cli("select", "tool", "bounded", "--resources", "checkout", "--assign", "cheap")
+            (a / "lib.rs").write_text("fn main() { stale }\n")
+            code, refused = self.run_cli("run", task["task"], "--prompt-file", str(prompt))
+            self.assertEqual(code, 2)
+            self.assertIn("uncommitted changes", refused["error"])
+            git("checkout", "--quiet", "lib.rs", cwd=a)
+            code, started = self.run_cli("run", task["task"], "--prompt-file", str(prompt))
+        self.assertEqual((code, started["branch"], started["base"]), (0, f"task/{task['task']}", "local/main"))
+        head = subprocess.run(["git", "-C", str(a), "branch", "--show-current"], capture_output=True, text=True)
+        self.assertEqual(head.stdout.strip(), f"task/{task['task']}")
+        _, other = self.run_cli("select", "tool", "bounded", "--resources", "checkout", "--assign", "cheap")
+        self.assertIn("does not exist", self.run_cli("run", other["task"], "--prompt-file", str(prompt))[1]["error"])
 
     def test_amend_from_aop_finds_runs_a_close_left_out_in_the_unit_logs(self):
         jobs = self.directory / "agent-jobs"
@@ -348,15 +415,18 @@ class CliTests(unittest.TestCase):
         self.assertIn("awaiting", error["error"])
         self.run_cli("suspend", "dear", "port", "--reason", "only cheap in this test")
         _, port = self.run_cli("select", "port", "bounded", "--assign", "cheap", "--why", "this test")
-        self.assertIn("needs --score", self.run_cli("close", port["task"], "--outcome", "held")[1]["error"])
-        self.assertEqual(
-            self.run_cli("close", port["task"], "--outcome", "held", "--score", "60", "--score-reason", "bounded port")[
-                0
-            ],
-            0,
+        self.assertIn(
+            "0 to 100", self.run_cli("close", port["task"], "--outcome", "held", "--score", "160")[1]["error"]
         )
+        code, closed = self.run_cli("close", port["task"], "--outcome", "held", "--score", "60")
+        self.assertEqual((code, closed["score"]), (0, {"value": 60.0, "reason": None}))
+        # The per-kind fields are optional: an investigation closes without evidence, a correction with free text.
+        _, bare = self.run_cli("select", "probe", "bounded", "--assign", "cheap")
+        self.assertEqual(self.run_cli("close", bare["task"], "--outcome", "held")[0], 0)
+        _, fixed = self.run_cli("select", "tool", "bounded", "--assign", "cheap")
+        code, closed = self.run_cli("close", fixed["task"], "--outcome", "corrected", "--caught-by", "preland")
+        self.assertEqual((code, closed["caught_by"], "defect" in closed), (0, "preland", False))
         _, probe = self.run_cli("select", "probe", "bounded", "--assign", "cheap", "--why", "this test")
-        self.assertIn("evidence", self.run_cli("close", probe["task"], "--outcome", "held")[1]["error"])
         close = ("close", probe["task"], "--outcome", "held", "--evidence", "a.txt", "--falsifier-checked")
         code, answer = self.run_cli(*close, "some text")
         self.assertEqual(code, 2)

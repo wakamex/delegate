@@ -8,7 +8,8 @@ from datetime import datetime
 from pathlib import Path
 
 SCHEMA = "delegate-event-1"
-TASK_EVENTS = ("open", "started", "close", "verdict", "amend")
+# release: a read-only task whose job ended gives up its reservations before the lead closes it.
+TASK_EVENTS = ("open", "started", "close", "verdict", "amend", "release")
 # The fields of a close an amend may correct, by path; an outcome is changed by an overturn or verdict.
 AMENDABLE = (
     "cost.actor",
@@ -56,6 +57,7 @@ class Task:
     overturn_defect: str | None = None
     redo_cost: float = 0.0
     amended: set = field(default_factory=set)  # the paths of the close that amends changed
+    released: bool = False  # its reservations were given up when its job ended; a later start takes them again
 
     @property
     def outcome(self) -> str | None:
@@ -97,7 +99,7 @@ class Task:
     @property
     def holding(self) -> bool:
         """Whether its reservations are still held."""
-        return self.close is None
+        return self.close is None and not self.released
 
     @property
     def defect(self) -> str | None:
@@ -183,6 +185,9 @@ def fold(events: list[dict]) -> State:
                 units = [*(task.started.get("units") or []), *(event.get("units") or [])]
                 event = {**task.started, **event, "units": units}
             task.started = event
+            task.released = False
+        elif kind == "release":
+            task.released = True
         elif kind == "close":
             task.close = event
         elif kind == "verdict":
