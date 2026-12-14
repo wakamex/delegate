@@ -77,6 +77,17 @@ class PoolCheckTests(unittest.TestCase):
         self.assertFalse(cli.headroom([{"used_pct": 0.0, "allowed_pct": 16.8, "run_points": 2.1}]))
         self.assertFalse(cli.headroom([]))
 
+    def test_a_run_past_a_full_week_is_admitted_on_expiring_credits_at_their_price(self):
+        # Codex's week was at 100% with 35,591 credits in expiring grants; usage-burn admits on those.
+        result, argv = self.check("admitted-credits", "codex", 2.0)
+        self.assertEqual((result["room"], result["paid_by"], result["marginal"]), (True, "credits", 1.0))
+        self.assertEqual(argv, ["--check", "codex", "--cost", "2.0000"])
+        # Credits on pace to lapse make the run cheap to the draw, as expiring window quota does.
+        recorded = json.loads(self.RECORDED["admitted-credits"]["stdout"])
+        lapsing = {**recorded, "credits": {**recorded["credits"], "marginal": 0.2}}
+        with mock.patch.dict(self.RECORDED, {"lapsing": {"stdout": json.dumps(lapsing), "exit": 0}}):
+            self.assertEqual(self.check("lapsing", "codex", 2.0)[0]["marginal"], 0.2)
+
     def test_a_check_that_cannot_be_made_has_no_room_and_says_why(self):
         result, _ = self.check("error", "agy", None)
         self.assertEqual((result["room"], result["state"]), (False, "error"))

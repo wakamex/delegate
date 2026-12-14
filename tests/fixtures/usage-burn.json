@@ -1,33 +1,37 @@
 {
-  "_source": "usage-burn --check output captured 2026-10-31 to 2026-11-02 on the maintainer's machine, account ids zeroed",
-  "admitted": {
-    "command": "usage-burn --check cursor --need 1",
-    "exit": 0,
-    "stdout": "{\"target\": \"cursor\", \"provider\": \"cursor\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"admitted\", \"admitted\": true, \"permanent\": false, \"reasons\": [], \"retry_after\": null, \"windows\": [{\"window\": \"Month (30d)\", \"paced\": true, \"used_pct\": 3.2086720867208673, \"run_points\": 1.0, \"allowed_pct\": 31.9256, \"accounts\": 1, \"resets_at\": \"2026-11-23T17:30:37+00:00\", \"pace\": 0.1118011401476535, \"burn\": 1.3434934072949558}]}"
-  },
-  "refused": {
-    "command": "usage-burn --check devin --need 40",
-    "exit": 1,
-    "stdout": "{\"target\": \"devin\", \"provider\": \"devin\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"refused\", \"admitted\": false, \"permanent\": false, \"reasons\": [\"Daily: 98% used leaves no room for 40 more\", \"Week (7d): 100% used leaves no room for 40 more\"], \"retry_after\": \"2026-11-03T03:12:41+00:00\", \"windows\": [{\"window\": \"Daily\", \"paced\": false, \"used_pct\": 98.0, \"run_points\": 40.0, \"allowed_pct\": 100.0, \"accounts\": 1, \"resets_at\": \"2026-11-01T08:00:00+00:00\", \"pace\": 1.6647931293294673, \"burn\": 0.0}, {\"window\": \"Week (7d)\", \"paced\": true, \"used_pct\": 100.0, \"run_points\": 40.0, \"allowed_pct\": 100.0, \"accounts\": 1, \"resets_at\": \"2026-11-01T08:00:00+00:00\", \"pace\": 1.0624312324954455, \"burn\": 0.0}]}"
-  },
-  "unavailable": {
-    "command": "usage-burn --check zcode",
-    "exit": 3,
-    "stdout": "{\"target\": \"zcode\", \"provider\": \"zcode\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"unavailable\", \"admitted\": false, \"permanent\": false, \"reasons\": [\"reading has no windows\"], \"retry_after\": null, \"windows\": []}"
-  },
-  "error": {
-    "command": "usage-burn --check agy",
-    "exit": 2,
-    "stdout": "{\"admitted\": false, \"error\": \"every agy window is scoped; name one of Claude and GPT, Gemini as :SCOPE\"}"
-  },
-  "refused-per-window": {
-    "command": "usage-burn --check opencode --need 5h=25,7d=25,30d=6",
-    "exit": 1,
-    "stdout": "{\"target\": \"opencode\", \"provider\": \"opencode\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"refused\", \"admitted\": false, \"permanent\": false, \"reasons\": [\"Week (7d): 0 points used and 25 more is over the 15.69 allowed by now at 1x pace\"], \"retry_after\": \"2026-11-02T18:01:38+00:00\", \"windows\": [{\"window\": \"Session (5h)\", \"paced\": false, \"used_pct\": 0.0, \"run_points\": 25.0, \"allowed_pct\": 100.0, \"accounts\": 1, \"resets_at\": null, \"pace\": null, \"burn\": null}, {\"window\": \"Week (7d)\", \"paced\": true, \"used_pct\": 0.0, \"run_points\": 25.0, \"allowed_pct\": 15.6907, \"accounts\": 1, \"resets_at\": \"2026-11-09T00:00:00+00:00\", \"pace\": null, \"burn\": 0.760687624421963}, {\"window\": \"Month (30d)\", \"paced\": true, \"used_pct\": 47.44566201666667, \"run_points\": 6.0, \"allowed_pct\": 58.8875, \"accounts\": 1, \"resets_at\": \"2026-11-15T10:22:13+00:00\", \"pace\": 0.8540430237242354, \"burn\": 1.0474402456497904}]}"
-  },
-  "admitted-claude": {
-    "command": "usage-burn --check claude --cost 1",
-    "exit": 0,
-    "stdout": "{\"target\": \"claude\", \"provider\": \"claude\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"admitted\", \"admitted\": true, \"permanent\": false, \"reasons\": [], \"retry_after\": null, \"windows\": [{\"window\": \"Week (7d)\", \"paced\": true, \"used_pct\": 0.0, \"run_points\": 0.029354945484823723, \"allowed_pct\": 38.9884, \"accounts\": 2, \"resets_at\": \"2026-11-10T13:00:00+00:00\", \"pace\": 0.0, \"burn\": 1.3276789985870217}], \"account_name\": \"second\"}"
-  }
+ "_source": "usage-burn --check output captured 2026-10-31 to 2026-11-02 on the maintainer's machine, account ids zeroed; admitted-credits captured 2026-12-14 (codex week full, run paid from expiring credits)",
+ "admitted": {
+  "command": "usage-burn --check cursor --need 1",
+  "exit": 0,
+  "stdout": "{\"target\": \"cursor\", \"provider\": \"cursor\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"admitted\", \"admitted\": true, \"permanent\": false, \"reasons\": [], \"retry_after\": null, \"windows\": [{\"window\": \"Month (30d)\", \"paced\": true, \"used_pct\": 3.2086720867208673, \"run_points\": 1.0, \"allowed_pct\": 31.9256, \"accounts\": 1, \"resets_at\": \"2026-11-23T17:30:37+00:00\", \"pace\": 0.1118011401476535, \"burn\": 1.3434934072949558}]}"
+ },
+ "refused": {
+  "command": "usage-burn --check devin --need 40",
+  "exit": 1,
+  "stdout": "{\"target\": \"devin\", \"provider\": \"devin\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"refused\", \"admitted\": false, \"permanent\": false, \"reasons\": [\"Daily: 98% used leaves no room for 40 more\", \"Week (7d): 100% used leaves no room for 40 more\"], \"retry_after\": \"2026-11-03T03:12:41+00:00\", \"windows\": [{\"window\": \"Daily\", \"paced\": false, \"used_pct\": 98.0, \"run_points\": 40.0, \"allowed_pct\": 100.0, \"accounts\": 1, \"resets_at\": \"2026-11-01T08:00:00+00:00\", \"pace\": 1.6647931293294673, \"burn\": 0.0}, {\"window\": \"Week (7d)\", \"paced\": true, \"used_pct\": 100.0, \"run_points\": 40.0, \"allowed_pct\": 100.0, \"accounts\": 1, \"resets_at\": \"2026-11-01T08:00:00+00:00\", \"pace\": 1.0624312324954455, \"burn\": 0.0}]}"
+ },
+ "unavailable": {
+  "command": "usage-burn --check zcode",
+  "exit": 3,
+  "stdout": "{\"target\": \"zcode\", \"provider\": \"zcode\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"unavailable\", \"admitted\": false, \"permanent\": false, \"reasons\": [\"reading has no windows\"], \"retry_after\": null, \"windows\": []}"
+ },
+ "error": {
+  "command": "usage-burn --check agy",
+  "exit": 2,
+  "stdout": "{\"admitted\": false, \"error\": \"every agy window is scoped; name one of Claude and GPT, Gemini as :SCOPE\"}"
+ },
+ "refused-per-window": {
+  "command": "usage-burn --check opencode --need 5h=25,7d=25,30d=6",
+  "exit": 1,
+  "stdout": "{\"target\": \"opencode\", \"provider\": \"opencode\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"refused\", \"admitted\": false, \"permanent\": false, \"reasons\": [\"Week (7d): 0 points used and 25 more is over the 15.69 allowed by now at 1x pace\"], \"retry_after\": \"2026-11-02T18:01:38+00:00\", \"windows\": [{\"window\": \"Session (5h)\", \"paced\": false, \"used_pct\": 0.0, \"run_points\": 25.0, \"allowed_pct\": 100.0, \"accounts\": 1, \"resets_at\": null, \"pace\": null, \"burn\": null}, {\"window\": \"Week (7d)\", \"paced\": true, \"used_pct\": 0.0, \"run_points\": 25.0, \"allowed_pct\": 15.6907, \"accounts\": 1, \"resets_at\": \"2026-11-09T00:00:00+00:00\", \"pace\": null, \"burn\": 0.760687624421963}, {\"window\": \"Month (30d)\", \"paced\": true, \"used_pct\": 47.44566201666667, \"run_points\": 6.0, \"allowed_pct\": 58.8875, \"accounts\": 1, \"resets_at\": \"2026-11-15T10:22:13+00:00\", \"pace\": 0.8540430237242354, \"burn\": 1.0474402456497904}]}"
+ },
+ "admitted-claude": {
+  "command": "usage-burn --check claude --cost 1",
+  "exit": 0,
+  "stdout": "{\"target\": \"claude\", \"provider\": \"claude\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"admitted\", \"admitted\": true, \"permanent\": false, \"reasons\": [], \"retry_after\": null, \"windows\": [{\"window\": \"Week (7d)\", \"paced\": true, \"used_pct\": 0.0, \"run_points\": 0.029354945484823723, \"allowed_pct\": 38.9884, \"accounts\": 2, \"resets_at\": \"2026-11-10T13:00:00+00:00\", \"pace\": 0.0, \"burn\": 1.3276789985870217}], \"account_name\": \"second\"}"
+ },
+ "admitted-credits": {
+  "stdout": "{\"target\": \"codex\", \"provider\": \"codex\", \"account\": \"0000000000000000\", \"scope\": null, \"state\": \"admitted\", \"admitted\": true, \"permanent\": false, \"reasons\": [\"Week (7d) full; admitted on 50 of the 35,591 credits in expiring grants, 0 of them on pace to expire unused\"], \"retry_after\": null, \"windows\": [{\"window\": \"Session (5h)\", \"paced\": false, \"used_pct\": 17.0, \"run_points\": 12.903478424965744, \"allowed_pct\": 100.0, \"accounts\": 1, \"resets_at\": \"2026-12-14T22:08:59+00:00\", \"pace\": 0.20240809234765814, \"burn\": 4.377950747611468}, {\"window\": \"Week (7d)\", \"paced\": true, \"used_pct\": 100.0, \"run_points\": 2.0176497968441884, \"allowed_pct\": 52.085, \"accounts\": 1, \"resets_at\": \"2026-12-19T05:50:47+00:00\", \"pace\": 2.6455538795829368, \"burn\": 0.0}], \"paid_by\": \"credits\", \"credits\": {\"run\": 50.0, \"expiring\": 35590.95, \"expiring_unused\": 0.0, \"marginal\": 1.0}}",
+  "exit": 0
+ }
 }

@@ -71,7 +71,11 @@ def pool_check(target: str, dollars: float | None) -> dict:
         return failed((result or {}).get("error") or completed.stdout.strip() or completed.stderr.strip() or "no JSON")
     return {
         "room": completed.returncode == 0,
-        "marginal": marginal(result.get("windows") or []),
+        # A run past a full window paid from expiring credits is priced at the share they don't cover.
+        "marginal": (result.get("credits") or {}).get("marginal", 1.0)
+        if result.get("paid_by") == "credits"
+        else marginal(result.get("windows") or []),
+        **({"paid_by": result["paid_by"]} if result.get("paid_by") else {}),
         "state": result.get("state"),
         "reasons": result.get("reasons") or ([result["error"]] if result.get("error") else []),
         **({"account": result["account_name"]} if result.get("account_name") else {}),
